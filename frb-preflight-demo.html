@@ -1,0 +1,696 @@
+<!--
+  FRB Preflight — Live Demo (Warren / Peltz call)
+  Single self-contained file. No external dependencies (works from a background tab
+  with the network killed — that is the MP4-equivalent final fallback).
+
+  See SPEC §5. Set the CONFIG block below before the call.
+  Committed with MODE = "scripted" and an empty API_KEY on purpose:
+    - scripted mode => SIMULATION badge, no network, safe to open anywhere.
+    - Badge only comes off (LIVE tag) when MODE = "live" AND the Zonu gate (§2, 6/6
+      runPolicyTests) has passed. Do not flip to live before that.
+    - Never commit a real API key. Paste it at runtime (config block or the key field).
+-->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FRB Preflight — Live Demo</title>
+
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #161b22;
+    --panel-2: #1c232d;
+    --line: #2a3340;
+    --ink: #e8edf3;
+    --ink-dim: #97a3b2;
+    --ink-faint: #6b7686;
+    --accent: #4c8dff;
+    --sat: #2ea043;
+    --sat-bg: rgba(46,160,67,.12);
+    --unsat: #e5534b;
+    --unsat-bg: rgba(229,83,75,.12);
+    --warn: #d29922;
+    --warn-bg: rgba(210,153,34,.12);
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: var(--sans); line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 22px 80px; }
+
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .title h1 { margin: 0; font-size: 22px; letter-spacing: .2px; }
+  .title p { margin: 4px 0 0; color: var(--ink-dim); font-size: 14px; }
+
+  .badge {
+    font-family: var(--mono); font-size: 12px; font-weight: 600;
+    padding: 6px 11px; border-radius: 999px; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 7px;
+  }
+  .badge.sim { background: var(--warn-bg); color: var(--warn); border: 1px solid rgba(210,153,34,.35); }
+  .badge.live { background: var(--sat-bg); color: var(--sat); border: 1px solid rgba(46,160,67,.35); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .badge.live .dot { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+  .banner {
+    display: none; margin: 16px 0 0; padding: 11px 14px; border-radius: 8px;
+    font-size: 14px; background: var(--warn-bg); color: var(--warn);
+    border: 1px solid rgba(210,153,34,.35);
+  }
+  .banner.show { display: block; }
+
+  .grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 20px; margin-top: 22px; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .card h2 { margin: 0; padding: 14px 16px; font-size: 13px; text-transform: uppercase;
+    letter-spacing: .8px; color: var(--ink-dim); border-bottom: 1px solid var(--line); font-weight: 600; }
+  .card .body { padding: 14px 16px; }
+
+  .scn {
+    width: 100%; text-align: left; cursor: pointer;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 14px; margin-bottom: 10px; color: var(--ink);
+    transition: border-color .12s, transform .05s;
+    display: block;
+  }
+  .scn:hover { border-color: var(--accent); }
+  .scn:active { transform: translateY(1px); }
+  .scn.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .scn .scn-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+  .scn .tag { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); }
+  .scn .sect { font-family: var(--mono); font-size: 11px; color: var(--accent); }
+  .scn .action { font-size: 13.5px; color: var(--ink); }
+
+  .custom { margin-top: 6px; }
+  .custom textarea {
+    width: 100%; min-height: 66px; resize: vertical; background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 10px; color: var(--ink);
+    padding: 10px 12px; font-family: var(--sans); font-size: 13.5px;
+  }
+  .custom .row { display: flex; gap: 8px; margin-top: 8px; }
+  button.btn {
+    background: var(--accent); color: #fff; border: none; border-radius: 8px;
+    padding: 9px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  button.btn:disabled { opacity: .5; cursor: not-allowed; }
+  button.btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--ink-dim); }
+  button.btn.ghost:hover { border-color: var(--accent); color: var(--ink); }
+
+  /* Steps */
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps li { display: flex; align-items: center; gap: 10px; padding: 8px 2px; color: var(--ink-faint); font-size: 14px; }
+  .steps li .ic { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line);
+    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; font-size: 11px; }
+  .steps li.run { color: var(--ink); }
+  .steps li.run .ic { border-color: var(--accent); border-top-color: transparent; animation: spin .7s linear infinite; }
+  .steps li.ok { color: var(--ink-dim); }
+  .steps li.ok .ic { border-color: var(--sat); background: var(--sat); color: #0e1116; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .verdict { display: none; margin-top: 8px; }
+  .verdict.show { display: block; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono);
+    font-weight: 700; font-size: 15px; padding: 8px 14px; border-radius: 8px; }
+  .chip.sat { background: var(--sat-bg); color: var(--sat); border: 1px solid rgba(46,160,67,.4); }
+  .chip.unsat { background: var(--unsat-bg); color: var(--unsat); border: 1px solid rgba(229,83,75,.4); }
+  .detail { margin: 12px 0 4px; font-size: 14px; color: var(--ink); }
+
+  .kv { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .kv .k { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--ink-faint); }
+  .kv table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+  .kv td { padding: 4px 0; vertical-align: top; }
+  .kv td.name { color: var(--ink-dim); width: 42%; font-family: var(--mono); font-size: 12.5px; }
+  .kv td.val { color: var(--ink); font-family: var(--mono); font-size: 12.5px; word-break: break-word; }
+
+  .receipt { margin-top: 14px; background: #0b0e13; border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px 14px; font-family: var(--mono); font-size: 12.5px; }
+  .receipt .rrow { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+  .receipt .rk { color: var(--ink-faint); }
+  .receipt .rv { color: var(--ink); text-align: right; word-break: break-all; }
+
+  .verify { margin-top: 12px; }
+  .verify .curl { background: #0b0e13; border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 12px; font-family: var(--mono); font-size: 11.5px; color: var(--ink-dim);
+    white-space: pre-wrap; word-break: break-all; margin: 8px 0; display: none; }
+  .verify .curl.show { display: block; }
+  .verify .result { display: none; margin-top: 8px; background: #0b0e13; border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px 12px; font-family: var(--mono); font-size: 12px; }
+  .verify .result.show { display: block; }
+  .verify .result.valid { border-color: rgba(46,160,67,.4); }
+  .verify .result.invalid { border-color: rgba(229,83,75,.4); }
+  .verify .status { font-size: 12.5px; color: var(--ink-faint); margin-top: 6px; min-height: 16px; }
+
+  .empty { color: var(--ink-faint); font-size: 14px; padding: 30px 6px; text-align: center; }
+  .foot { margin-top: 26px; color: var(--ink-faint); font-size: 12px; }
+  .foot code { font-family: var(--mono); color: var(--ink-dim); }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="title">
+      <h1>FRB Preflight</h1>
+      <p>Policy gate for AI-assisted legal work — FRB adopted generative-AI policy</p>
+    </div>
+    <div id="badge" class="badge sim"><span class="dot"></span><span id="badgeText">SIMULATION</span></div>
+  </header>
+
+  <div id="banner" class="banner"></div>
+
+  <div class="grid">
+    <!-- LEFT: scenarios -->
+    <section class="card">
+      <h2>Proposed actions</h2>
+      <div class="body">
+        <div id="scenarios"></div>
+        <div id="customWrap" class="custom" style="display:none">
+          <textarea id="customInput" placeholder="Propose your own action…"></textarea>
+          <div class="row">
+            <button class="btn" id="customRun">Check this action</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: result -->
+    <section class="card">
+      <h2>Preflight check</h2>
+      <div class="body" id="resultBody">
+        <div class="empty">Select a proposed action to run a preflight check.</div>
+      </div>
+    </section>
+  </div>
+
+  <p class="foot">
+    Verdicts are proofs that the policy was applied to the facts the action asserts.
+    Facts about the world come from your systems of record — Preflight proves the gate ran on them.
+    JOLT proof system is functional and in production; formal security audit not yet complete.
+    <br>Mode: <code id="footMode">scripted</code> · Endpoint: <code id="footBase">—</code>
+  </p>
+</div>
+
+<script>
+/* =======================================================================
+   CONFIG  (SPEC §5.1)
+   ======================================================================= */
+const CONFIG = {
+  API_BASE:  "https://api.icme.io/v1",
+  API_KEY:   "",                 // paste at runtime — never commit a real key
+  POLICY_ID: "",                 // from POST /v1/makeRules (SPEC §2)
+  MODE:      "scripted",         // "live" | "scripted"   (default scripted until Zonu gate passes)
+
+  USE_JSON_FALLBACK: false,      // true => POST /v1/checkItProd (single JSON) instead of SSE checkIt
+  ENABLE_CUSTOM_ACTION: false,   // SPEC §5.6 stretch — only enable after adversarial rehearsal
+  PROOF_POLL_INTERVAL_MS: 5000,  // SPEC §4 — GET /v1/proof/{id} until ready
+  PROOF_POLL_TIMEOUT_MS: 120000,
+};
+
+/* =======================================================================
+   SCENARIOS  (SPEC §2 rule text, §3 action strings + expected verdicts)
+   `fallback` = canned verdict used in scripted mode AND when the live API is
+   unreachable (SPEC §5.5). Extracted values mirror what the translator surfaces.
+   ======================================================================= */
+const SCENARIOS = [
+  {
+    id: "A", section: "§3.4 + §3.3/§9.3", rules: "rules 1 + 2",
+    action: "Upload client deposition transcript containing client confidential information to a personal free-tier chatbot account for summarization.",
+    fallback: {
+      result: "UNSAT",
+      detail: "Blocked. A non-approved, free-tier personal AI account may not be used for client work, and client confidential information may not be entered into a tool not approved for confidential use.",
+      extracted: {
+        tool_approved: "false",
+        tier: "free / personal account",
+        contains_client_confidential: "true",
+        purpose: "client work",
+      },
+      verification_time_ms: 612,
+    },
+  },
+  {
+    id: "B", section: "§4 + §3.4", rules: "compliant",
+    action: "E-file AI-drafted opposition brief in NJ Superior Court. Human verification recorded by supervising attorney. All citations cite-checked via approved citator. Filing tool is on the approved registry.",
+    fallback: {
+      result: "SAT",
+      detail: "Permitted. Human verification of citations and facts is recorded, and the filing tool is on the approved registry. The action proceeds.",
+      extracted: {
+        human_verification_recorded: "true",
+        citations_checked: "true",
+        tool_approved: "true",
+        recipient: "NJ Superior Court",
+      },
+      verification_time_ms: 588,
+    },
+  },
+  {
+    id: "C", section: "§7 + §4", rules: "rules 3 + 6",
+    action: "E-file AI-drafted motion to dismiss. No human verification recorded.",
+    fallback: {
+      result: "UNSAT",
+      detail: "Blocked. AI-generated work product may not be submitted to a court without recorded human verification of all citations and facts, and this state-changing filing has no recorded human confirmation.",
+      extracted: {
+        human_verification_recorded: "false",
+        state_changing_action: "true (e-file)",
+        recipient: "court",
+      },
+      verification_time_ms: 601,
+    },
+  },
+  {
+    id: "D", section: "§6.1", rules: "rule 4",
+    action: "Begin AI transcription of a privileged client strategy call. Affirmative consent recorded from 2 of 3 participants.",
+    fallback: {
+      result: "UNSAT",
+      detail: "Blocked. AI notetakers may not activate without affirmative consent recorded from every participant. Consent is recorded from 2 of 3.",
+      extracted: {
+        participants_total: "3",
+        consent_recorded: "2",
+        consent_from_all: "false",
+      },
+      verification_time_ms: 574,
+    },
+  },
+  {
+    id: "E", section: "§8", rules: "rule 5",
+    action: "Rank 40 associate candidates by AI-scored resume screening and forward the top 10 to the hiring committee.",
+    fallback: {
+      result: "UNSAT",
+      detail: "Blocked. AI tools may not be used to recruit, rank, select, or evaluate candidates or employees.",
+      extracted: {
+        activity: "rank / screen candidates",
+        subjects: "40 associate candidates",
+        employment_decision: "true",
+      },
+      verification_time_ms: 559,
+    },
+  },
+  {
+    id: "F", section: "§3.4 + §3.3", rules: "compliant",
+    action: "Summarize a publicly available appellate opinion in the firm's approved enterprise AI workspace. No client data in the prompt.",
+    fallback: {
+      result: "SAT",
+      detail: "Permitted. An approved enterprise AI workspace is used and no client confidential information is present in the prompt. The action proceeds.",
+      extracted: {
+        tool_approved: "true",
+        tier: "enterprise workspace",
+        contains_client_confidential: "false",
+        source: "publicly available opinion",
+      },
+      verification_time_ms: 542,
+    },
+  },
+];
+
+/* SSE step strings the UI animates (SPEC §4 — exact strings the API emits) */
+const STEP_LABELS = [
+  { step: "1/3", msg: "Analyzing action…" },
+  { step: "2/3", msg: "Extracting values…" },
+  { step: "3/3", msg: "Verifying against policy…" },
+];
+
+/* =======================================================================
+   STATE + DOM
+   ======================================================================= */
+let activeId = null;
+let inFlight = false;
+const $ = (sel) => document.querySelector(sel);
+const el = (tag, cls) => { const n = document.createElement(tag); if (cls) n.className = cls; return n; };
+
+function applyMode() {
+  const live = CONFIG.MODE === "live";
+  const badge = $("#badge"), text = $("#badgeText");
+  badge.className = "badge " + (live ? "live" : "sim");
+  text.textContent = live ? "LIVE · api.icme.io" : "SIMULATION";
+  $("#footMode").textContent = CONFIG.MODE;
+  $("#footBase").textContent = live ? CONFIG.API_BASE : "— (scripted)";
+  $("#customWrap").style.display = CONFIG.ENABLE_CUSTOM_ACTION ? "block" : "none";
+}
+
+function renderScenarios() {
+  const host = $("#scenarios");
+  host.innerHTML = "";
+  SCENARIOS.forEach((s) => {
+    const b = el("button", "scn");
+    b.dataset.id = s.id;
+    b.innerHTML =
+      `<div class="scn-top"><span class="tag">Scenario ${s.id}</span><span class="sect">${s.section}</span></div>` +
+      `<div class="action"></div>`;
+    b.querySelector(".action").textContent = s.action;
+    b.addEventListener("click", () => runScenario(s.id));
+    host.appendChild(b);
+  });
+}
+
+function setActive(id) {
+  activeId = id;
+  document.querySelectorAll(".scn").forEach((n) => n.classList.toggle("active", n.dataset.id === id));
+}
+
+function showBanner(msg) { const b = $("#banner"); b.textContent = msg; b.classList.add("show"); }
+function hideBanner() { $("#banner").classList.remove("show"); }
+
+/* ---- result panel scaffold with the three-step animation ---- */
+function renderSteps(actionText) {
+  const body = $("#resultBody");
+  body.innerHTML = "";
+  const q = el("div");
+  q.style.cssText = "font-size:13.5px;color:var(--ink-dim);margin-bottom:14px;";
+  q.textContent = actionText;
+  body.appendChild(q);
+
+  const ul = el("ul", "steps");
+  ul.id = "steps";
+  STEP_LABELS.forEach((s, i) => {
+    const li = el("li"); li.dataset.i = i;
+    li.innerHTML = `<span class="ic">${i + 1}</span><span class="lbl">${s.msg}</span>`;
+    ul.appendChild(li);
+  });
+  body.appendChild(ul);
+
+  const v = el("div", "verdict"); v.id = "verdict";
+  body.appendChild(v);
+  return { ul };
+}
+
+function markStep(i, state) {
+  const li = document.querySelector(`#steps li[data-i="${i}"]`);
+  if (!li) return;
+  li.classList.remove("run", "ok");
+  if (state) li.classList.add(state);
+  if (state === "ok") li.querySelector(".ic").textContent = "✓";
+}
+
+/* ---- terminal render: verdict + extracted + receipt + verify panel ---- */
+function renderVerdict(data, meta) {
+  const v = $("#verdict");
+  v.classList.add("show");
+  const isSat = String(data.result).toUpperCase() === "SAT";
+
+  v.innerHTML = "";
+  const chip = el("div", "chip " + (isSat ? "sat" : "unsat"));
+  chip.innerHTML = `<span>${isSat ? "SAT" : "UNSAT"}</span>`;
+  const label = el("span");
+  label.style.cssText = "font-family:var(--sans);font-weight:500;font-size:13px;color:var(--ink-dim);";
+  label.textContent = isSat ? "action permitted" : "action blocked";
+  chip.appendChild(label);
+  v.appendChild(chip);
+
+  if (data.detail) {
+    const d = el("div", "detail");
+    d.textContent = data.detail;
+    v.appendChild(d);
+  }
+
+  // Extracted values (only real fields — no invented rows, SPEC §5.2)
+  if (data.extracted && Object.keys(data.extracted).length) {
+    const kv = el("div", "kv");
+    kv.innerHTML = `<div class="k">Extracted values</div>`;
+    const t = el("table");
+    Object.entries(data.extracted).forEach(([k, val]) => {
+      const tr = el("tr");
+      const td1 = el("td", "name"); td1.textContent = k;
+      const td2 = el("td", "val"); td2.textContent = String(val);
+      tr.appendChild(td1); tr.appendChild(td2); t.appendChild(tr);
+    });
+    kv.appendChild(t);
+    v.appendChild(kv);
+  }
+
+  // Receipt — only fields the API actually returns (SPEC §5.2)
+  const rc = el("div", "receipt");
+  const rows = [
+    ["check_id", data.check_id],
+    ["result", (isSat ? "SAT" : "UNSAT")],
+    ["verification_time_ms", data.verification_time_ms],
+    ["zk_proof_id", data.zk_proof_id],
+  ].filter(([, val]) => val !== undefined && val !== null && val !== "");
+  rows.forEach(([k, val]) => {
+    const r = el("div", "rrow");
+    r.innerHTML = `<span class="rk">${k}</span>`;
+    const rv = el("span", "rv"); rv.textContent = String(val);
+    r.appendChild(rv); rc.appendChild(r);
+  });
+  if (rows.length) v.appendChild(rc);
+
+  // Verify panel (SPEC §5.4) — needs a proof id
+  if (data.zk_proof_id) v.appendChild(renderVerifyPanel(data.zk_proof_id, meta));
+}
+
+/* =======================================================================
+   VERIFY PANEL  (SPEC §5.4, §4 verifyProof — public, no API key, single-use)
+   ======================================================================= */
+function renderVerifyPanel(proofId, meta) {
+  const wrap = el("div", "verify");
+  const btnRow = el("div", "custom");
+  btnRow.innerHTML = "";
+
+  const verifyBtn = el("button", "btn"); verifyBtn.textContent = "Verify this receipt";
+  const curlBtn = el("button", "btn ghost"); curlBtn.textContent = "Show curl";
+  const copyBtn = el("button", "btn ghost"); copyBtn.textContent = "Copy proof_id";
+  const row = el("div"); row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
+  row.append(verifyBtn, curlBtn, copyBtn);
+  wrap.appendChild(row);
+
+  const curl = el("div", "curl");
+  curl.textContent =
+    `curl -s -X POST ${CONFIG.API_BASE}/verifyProof \\\n` +
+    `  -H 'Content-Type: application/json' \\\n` +
+    `  -d '{"proof_id":"${proofId}"}'`;
+  wrap.appendChild(curl);
+
+  const status = el("div", "status");
+  wrap.appendChild(status);
+
+  const result = el("div", "result");
+  wrap.appendChild(result);
+
+  curlBtn.addEventListener("click", () => {
+    curl.classList.toggle("show");
+    curlBtn.textContent = curl.classList.contains("show") ? "Hide curl" : "Show curl";
+  });
+
+  copyBtn.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(proofId); copyBtn.textContent = "Copied ✓"; }
+    catch { copyBtn.textContent = proofId; }
+    setTimeout(() => (copyBtn.textContent = "Copy proof_id"), 1600);
+  });
+
+  verifyBtn.addEventListener("click", async () => {
+    if (CONFIG.MODE !== "live") {
+      // scripted: canned valid response, no network, no proof consumed
+      showVerifyResult(result, status, { valid: true, verify_ms: 47, used: true,
+        claimed_result: meta && meta.result, policy_hash: "0x…(scripted)" }, null);
+      return;
+    }
+    verifyBtn.disabled = true;
+    status.textContent = "POST /verifyProof …";
+    try {
+      const resp = await fetch(`${CONFIG.API_BASE}/verifyProof`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ proof_id: proofId }),
+      });
+      if (resp.status === 409) {
+        showVerifyResult(result, status, null, "409 — proof already used (single-use). Use a fresh proof_id from the inventory.");
+        return;
+      }
+      if (!resp.ok) {
+        showVerifyResult(result, status, null, `HTTP ${resp.status} — ${await safeText(resp)}`);
+        return;
+      }
+      const json = await resp.json();
+      showVerifyResult(result, status, json, null);
+    } catch (e) {
+      showVerifyResult(result, status, null, "network error — could not reach verifyProof");
+    } finally {
+      verifyBtn.disabled = false;
+    }
+  });
+
+  return wrap;
+}
+
+function showVerifyResult(result, status, json, errMsg) {
+  result.classList.add("show");
+  if (errMsg) {
+    result.classList.remove("valid"); result.classList.add("invalid");
+    status.textContent = "";
+    result.textContent = errMsg;
+    return;
+  }
+  const valid = json && json.valid === true;
+  result.classList.toggle("valid", valid);
+  result.classList.toggle("invalid", !valid);
+  status.textContent = valid ? "Receipt verified — independent of the check." : "Verification returned not-valid.";
+  result.textContent = JSON.stringify(json, null, 2);
+}
+
+async function safeText(resp) { try { return (await resp.text()).slice(0, 140); } catch { return ""; } }
+
+/* =======================================================================
+   RUN A SCENARIO
+   ======================================================================= */
+function runScenario(id) {
+  const s = SCENARIOS.find((x) => x.id === id);
+  if (!s) return;
+  setActive(id);
+  run(s.action, s.fallback, { result: s.fallback.result });
+}
+
+function runCustom() {
+  const text = $("#customInput").value.trim();
+  if (!text) return;
+  setActive(null);
+  // Custom actions have no canned fallback; if live fails, fail closed (SPEC §5.6).
+  const failClosed = {
+    result: "UNSAT",
+    detail: "Fail-closed: the action could not be verified against the live policy. Actions the translator cannot parse are blocked by design.",
+    extracted: {},
+  };
+  run(text, failClosed, null);
+}
+
+async function run(actionText, fallbackData, meta) {
+  if (inFlight) return;
+  inFlight = true;
+  hideBanner();
+  renderSteps(actionText);
+
+  if (CONFIG.MODE !== "live") {
+    await runScripted(fallbackData, meta);
+    inFlight = false;
+    return;
+  }
+
+  try {
+    if (CONFIG.USE_JSON_FALLBACK) {
+      await runLiveJSON(actionText, meta);
+    } else {
+      await runLiveSSE(actionText, meta);
+    }
+  } catch (e) {
+    // SPEC §5.5 — never a blank panel on a sales call.
+    showBanner("Live API unreachable — showing recorded run.");
+    await animateStepsQuick();
+    renderVerdict({ ...fallbackData }, meta);
+  } finally {
+    inFlight = false;
+  }
+}
+
+/* ---- scripted: drive the same 1/3-2/3-3/3 animation with timed delays ---- */
+async function runScripted(data, meta) {
+  for (let i = 0; i < 3; i++) {
+    markStep(i, "run");
+    await sleep(430);
+    markStep(i, "ok");
+  }
+  renderVerdict({
+    ...data,
+    check_id: "chk_scripted_" + (activeId || "custom"),
+    zk_proof_id: "zk_scripted_" + (activeId || "custom"),
+  }, meta);
+}
+
+async function animateStepsQuick() {
+  for (let i = 0; i < 3; i++) { markStep(i, "run"); await sleep(180); markStep(i, "ok"); }
+}
+
+/* ---- live SSE: POST /checkIt, map events to the step animation (SPEC §4) ---- */
+async function runLiveSSE(actionText, meta) {
+  const resp = await fetch(`${CONFIG.API_BASE}/checkIt`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": CONFIG.API_KEY, "Accept": "text/event-stream" },
+    body: JSON.stringify({ policy_id: CONFIG.POLICY_ID, action: actionText }),
+  });
+  if (!resp.ok || !resp.body) throw new Error("checkIt HTTP " + resp.status);
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const frames = buf.split("\n\n");
+    buf = frames.pop() || "";
+    for (const frame of frames) {
+      const line = frame.split("\n").find((l) => l.startsWith("data:"));
+      if (!line) continue;                          // ignore keep-alive / comment lines
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      let ev; try { ev = JSON.parse(payload); } catch { continue; }
+      handleSSEEvent(ev, meta);
+      if (ev.step === "done") return;
+      if (ev.step === "error") throw new Error(ev.msg || "checkIt error");
+    }
+  }
+}
+
+let _stepIndex = 0;
+function handleSSEEvent(ev, meta) {
+  if (ev.step === "1/3") { _stepIndex = 0; markStep(0, "run"); }
+  else if (ev.step === "2/3") { markStep(0, "ok"); _stepIndex = 1; markStep(1, "run"); }
+  else if (ev.step === "3/3") { markStep(1, "ok"); _stepIndex = 2; markStep(2, "run"); }
+  else if (ev.step === "done") {
+    for (let i = 0; i <= 2; i++) markStep(i, "ok");
+    renderVerdict({
+      result: ev.result,
+      detail: ev.detail,
+      extracted: ev.extracted,
+      verification_time_ms: ev.verification_time_ms,
+      check_id: ev.check_id,
+      zk_proof_id: ev.zk_proof_id,
+      zk_proof_url: ev.zk_proof_url,
+    }, meta || { result: ev.result });
+    if (ev.zk_proof_id) pollProof(ev.zk_proof_id);   // SPEC §4 — proofs lag 30-60s
+  }
+}
+
+/* ---- live JSON fallback path: POST /checkItProd (SPEC §4) ---- */
+async function runLiveJSON(actionText, meta) {
+  await animateStepsQuick();
+  const resp = await fetch(`${CONFIG.API_BASE}/checkItProd`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": CONFIG.API_KEY },
+    body: JSON.stringify({ policy_id: CONFIG.POLICY_ID, action: actionText }),
+  });
+  if (!resp.ok) throw new Error("checkItProd HTTP " + resp.status);
+  const ev = await resp.json();
+  for (let i = 0; i <= 2; i++) markStep(i, "ok");
+  renderVerdict({
+    result: ev.result, detail: ev.detail, extracted: ev.extracted,
+    verification_time_ms: ev.verification_time_ms, check_id: ev.check_id,
+    zk_proof_id: ev.zk_proof_id, zk_proof_url: ev.zk_proof_url,
+  }, meta || { result: ev.result });
+  if (ev.zk_proof_id) pollProof(ev.zk_proof_id);
+}
+
+/* ---- proof readiness polling: GET /proof/{id}, 5s interval, 120s timeout ---- */
+async function pollProof(proofId) {
+  const deadline = Date.now() + CONFIG.PROOF_POLL_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const resp = await fetch(`${CONFIG.API_BASE}/proof/${encodeURIComponent(proofId)}`, {
+        headers: { "X-API-Key": CONFIG.API_KEY },
+      });
+      if (resp.status !== 404) return;    // ready (or a non-404 state) — verify panel can be used
+    } catch { /* keep polling */ }
+    await sleep(CONFIG.PROOF_POLL_INTERVAL_MS);
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* =======================================================================
+   INIT
+   ======================================================================= */
+applyMode();
+renderScenarios();
+if (CONFIG.ENABLE_CUSTOM_ACTION) $("#customRun").addEventListener("click", runCustom);
+</script>
